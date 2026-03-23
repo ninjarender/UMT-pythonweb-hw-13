@@ -11,3 +11,10 @@ fastapi-mail
 slowapi
 cloudinary
 python-multipart
+redis
+pytest
+pytest-asyncio
+httpx
+pytest-cov
+sphinx
+sphinx-rtd-theme

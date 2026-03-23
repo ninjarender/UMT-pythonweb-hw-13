@@ -16,44 +16,6 @@ router = APIRouter(prefix="/contacts", tags=["contacts"])
 
 _LIKE_ESCAPE_CHAR = "\\"
 
-
-def _escape_like(value: str) -> str:
-    """Escape SQL LIKE/ILIKE special characters in a search term."""
-    return (
-        value
-        .replace(_LIKE_ESCAPE_CHAR, _LIKE_ESCAPE_CHAR * 2)
-        .replace("%", f"{_LIKE_ESCAPE_CHAR}%")
-        .replace("_", f"{_LIKE_ESCAPE_CHAR}_")
-    )
-
-
-@router.post(
-    "/",
-    response_model=ContactResponse,
-    status_code=status.HTTP_201_CREATED,
-    responses={**_401_UNAUTHORIZED, **_409_CONFLICT},
-)
-def create_contact(
-    body: ContactCreate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Create a new contact for the authenticated user."""
-    existing = db.query(Contact).filter(
-        Contact.email == body.email
-    ).first()
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Contact with this email already exists",
-        )
-    contact = Contact(**body.model_dump(), user_id=current_user.id)
-    db.add(contact)
-    db.commit()
-    db.refresh(contact)
-    return contact
-
-
 _401_UNAUTHORIZED = {
     401: {
         "description": "Not authenticated",
@@ -90,6 +52,63 @@ _409_CONFLICT = {
 }
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE/ILIKE special characters in a search term.
+
+    Args:
+        value: Raw search string that may contain ``%``, ``_``, or ``\\``.
+
+    Returns:
+        The escaped string safe for use in an ILIKE pattern.
+    """
+    return (
+        value
+        .replace(_LIKE_ESCAPE_CHAR, _LIKE_ESCAPE_CHAR * 2)
+        .replace("%", f"{_LIKE_ESCAPE_CHAR}%")
+        .replace("_", f"{_LIKE_ESCAPE_CHAR}_")
+    )
+
+
+@router.post(
+    "/",
+    response_model=ContactResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={**_401_UNAUTHORIZED, **_409_CONFLICT},
+)
+def create_contact(
+    body: ContactCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Create a new contact for the authenticated user.
+
+    Args:
+        body: Contact payload.
+        db: Database session injected by FastAPI.
+        current_user: The authenticated :class:`~models.User`.
+
+    Raises:
+        :exc:`fastapi.HTTPException` 409: If a contact with that e-mail
+            already exists.
+
+    Returns:
+        The newly created :class:`~schemas.ContactResponse`.
+    """
+    existing = db.query(Contact).filter(
+        Contact.email == body.email
+    ).first()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Contact with this email already exists",
+        )
+    contact = Contact(**body.model_dump(), user_id=current_user.id)
+    db.add(contact)
+    db.commit()
+    db.refresh(contact)
+    return contact
+
+
 @router.get(
     "/",
     response_model=List[ContactResponse],
@@ -102,7 +121,21 @@ def get_contacts(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Return contacts of the authenticated user with optional filters."""
+    """Return contacts of the authenticated user with optional filters.
+
+    Args:
+        first_name: Optional substring to match against ``first_name``
+            (case-insensitive).
+        last_name: Optional substring to match against ``last_name``
+            (case-insensitive).
+        email: Optional substring to match against ``email``
+            (case-insensitive).
+        db: Database session injected by FastAPI.
+        current_user: The authenticated :class:`~models.User`.
+
+    Returns:
+        A list of :class:`~schemas.ContactResponse` objects.
+    """
     query = db.query(Contact).filter(Contact.user_id == current_user.id)
     filters = []
     if first_name:
@@ -140,7 +173,16 @@ def get_upcoming_birthdays(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Return contacts with a birthday in the next 7 days."""
+    """Return contacts with a birthday in the next 7 days.
+
+    Args:
+        db: Database session injected by FastAPI.
+        current_user: The authenticated :class:`~models.User`.
+
+    Returns:
+        A list of :class:`~schemas.ContactResponse` objects whose birthday
+        falls within the next 7 days (today inclusive).
+    """
     today = date.today()
     upcoming = []
     contacts = (
@@ -169,8 +211,19 @@ def get_contact(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """
-    Return a single contact by ID (must belong to the authenticated user).
+    """Return a single contact by ID (must belong to the authenticated user).
+
+    Args:
+        contact_id: Primary key of the contact to retrieve.
+        db: Database session injected by FastAPI.
+        current_user: The authenticated :class:`~models.User`.
+
+    Raises:
+        :exc:`fastapi.HTTPException` 404: If the contact does not exist or does
+            not belong to the current user.
+
+    Returns:
+        The matching :class:`~schemas.ContactResponse`.
     """
     contact = (
         db.query(Contact)
@@ -199,7 +252,22 @@ def update_contact(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Update a contact by ID (must belong to the authenticated user)."""
+    """Update a contact by ID (must belong to the authenticated user).
+
+    Args:
+        contact_id: Primary key of the contact to update.
+        body: Partial contact payload (only provided fields are updated).
+        db: Database session injected by FastAPI.
+        current_user: The authenticated :class:`~models.User`.
+
+    Raises:
+        :exc:`fastapi.HTTPException` 404: If the contact is not found.
+        :exc:`fastapi.HTTPException` 409: If the new e-mail conflicts
+            with another contact.
+
+    Returns:
+        The updated :class:`~schemas.ContactResponse`.
+    """
     contact = (
         db.query(Contact)
         .filter(
@@ -242,7 +310,16 @@ def delete_contact(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Delete a contact by ID (must belong to the authenticated user)."""
+    """Delete a contact by ID (must belong to the authenticated user).
+
+    Args:
+        contact_id: Primary key of the contact to delete.
+        db: Database session injected by FastAPI.
+        current_user: The authenticated :class:`~models.User`.
+
+    Raises:
+        :exc:`fastapi.HTTPException` 404: If the contact is not found.
+    """
     contact = (
         db.query(Contact)
         .filter(
